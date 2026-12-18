@@ -32,9 +32,12 @@ CORS(app, resources={
 
 # Configure Gemini
 GEMINI_API_KEY = os.getenv('GEMINI_API_KEY')
+# gemini-2.0-flash-exp was an experimental model and has been retired.
+GEMINI_MODEL = os.getenv('GEMINI_MODEL', 'gemini-3.5-flash-lite')
+model = None
 if GEMINI_API_KEY:
     genai.configure(api_key=GEMINI_API_KEY)
-    model = genai.GenerativeModel('gemini-2.0-flash-exp')
+    model = genai.GenerativeModel(GEMINI_MODEL)
 
 @dataclass
 class ResearchResult:
