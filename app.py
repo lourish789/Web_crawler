@@ -807,6 +807,8 @@ def health():
     return jsonify({
         'status': 'healthy',
         'timestamp': datetime.now().isoformat(),
+        # Render sets RENDER_GIT_COMMIT: shows which commit is actually live.
+        'commit': (os.getenv('RENDER_GIT_COMMIT') or '')[:7] or None,
         'gemini_configured': bool(GEMINI_API_KEY),
         'gemini_model': GEMINI_MODEL,
         'gemini_last_success_at': GEMINI_STATUS['last_success_at'],
