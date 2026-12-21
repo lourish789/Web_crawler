@@ -3,6 +3,6 @@ flask-cors==4.0.0
 requests==2.31.0
 python-dotenv==1.0.0
 gunicorn==21.2.0
-# Imported by app.py but missing before, so the service failed to boot
-google-generativeai>=0.7.2
+# Imported by app.py. google-genai replaces google-generativeai, which reached end of life in 2025.
+google-genai>=1.30
 beautifulsoup4>=4.12
