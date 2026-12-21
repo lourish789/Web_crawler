@@ -16,7 +16,9 @@ from dataclasses import dataclass, asdict
 import json
 import time
 from urllib.parse import quote_plus
-import google.generativeai as genai
+from google import genai
+from google.genai import errors as genai_errors
+from google.genai import types as genai_types
 from bs4 import BeautifulSoup
 import re
 
@@ -34,10 +36,22 @@ CORS(app, resources={
 GEMINI_API_KEY = os.getenv('GEMINI_API_KEY')
 # gemini-2.0-flash-exp was an experimental model and has been retired.
 GEMINI_MODEL = os.getenv('GEMINI_MODEL', 'gemini-3.5-flash-lite')
-model = None
-if GEMINI_API_KEY:
-    genai.configure(api_key=GEMINI_API_KEY)
-    model = genai.GenerativeModel(GEMINI_MODEL)
+# google-generativeai reached end of life in 2025; google-genai is its replacement.
+# The timeout is in milliseconds, so one slow call can't hold a gunicorn worker for long.
+gemini_client = (
+    genai.Client(api_key=GEMINI_API_KEY, http_options=genai_types.HttpOptions(timeout=30_000))
+    if GEMINI_API_KEY else None
+)
+
+# Last Gemini outcome, reported by /health so a failing key or model shows up
+# without reading server logs. Holds error codes and messages only, never the key.
+GEMINI_STATUS = {'last_success_at': None, 'last_error': None, 'last_error_at': None}
+
+
+def _describe_gemini_error(e: Exception) -> str:
+    if isinstance(e, genai_errors.APIError):
+        return f"{e.code} {e.status}: {(e.message or '')[:200]}"
+    return type(e).__name__
 
 @dataclass
 class ResearchResult:
@@ -508,7 +522,7 @@ class GeminiRAGAgent:
     """RAG Agent using Google Gemini Flash 2.5"""
     
     def __init__(self):
-        self.model = model if GEMINI_API_KEY else None
+        self.model = gemini_client
     
     def generate_summary_and_relevance(self, result: Dict, query: str) -> tuple:
         """Generate AI summary and relevance explanation using Gemini"""
@@ -535,8 +549,15 @@ RELEVANCE: [your relevance explanation here]
 
 Be specific, analytical, and honest about relevance."""
 
-            response = self.model.generate_content(prompt)
-            text = response.text.strip()
+            response = self.model.models.generate_content(
+                model=GEMINI_MODEL,
+                contents=prompt,
+                config=genai_types.GenerateContentConfig(max_output_tokens=1024),
+            )
+            text = (response.text or '').strip()
+            if not text:
+                raise ValueError('Gemini returned no text')
+            GEMINI_STATUS['last_success_at'] = datetime.now().isoformat()
             
             # Parse response
             summary = ""
@@ -555,9 +576,12 @@ Be specific, analytical, and honest about relevance."""
             return (summary[:500], relevance[:300])
         
         except Exception as e:
-            print(f"Gemini error: {e}")
-            return (f"Summary: {result['snippet'][:200]}...", 
-                   "AI relevance assessment unavailable")
+            GEMINI_STATUS['last_error'] = _describe_gemini_error(e)
+            GEMINI_STATUS['last_error_at'] = datetime.now().isoformat()
+            print(f"Gemini error ({GEMINI_MODEL}): {GEMINI_STATUS['last_error']}", flush=True)
+            # Empty strings make the page hide the AI box instead of passing the
+            # article's own snippet off as an AI summary.
+            return ("", "")
     
     def batch_process_results(self, results: List[Dict], query: str) -> List[Dict]:
         """Process multiple results with AI summaries"""
@@ -784,6 +808,10 @@ def health():
         'status': 'healthy',
         'timestamp': datetime.now().isoformat(),
         'gemini_configured': bool(GEMINI_API_KEY),
+        'gemini_model': GEMINI_MODEL,
+        'gemini_last_success_at': GEMINI_STATUS['last_success_at'],
+        'gemini_last_error': GEMINI_STATUS['last_error'],
+        'gemini_last_error_at': GEMINI_STATUS['last_error_at'],
         'sources_available': sum([
             bool(os.getenv('SERPER_API_KEY')),
             bool(os.getenv('BRAVE_API_KEY')),
